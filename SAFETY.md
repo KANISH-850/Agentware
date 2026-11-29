@@ -54,4 +54,4 @@ BuildSentry enforces safety **programmatically in Python** (`PolicyEngine`, `Too
 
 
 <!-- SAFETY_HEARTBEAT -->
-- Policy Engine Integrity Check: `2026-11-29T08:19:13.900051+00:00` (Default-Deny OK)
+- Policy Engine Integrity Check: `2026-11-29T11:40:19.391002+00:00` (Default-Deny OK)
