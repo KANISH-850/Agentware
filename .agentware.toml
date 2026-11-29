@@ -1,0 +1,8 @@
+# Agentware 2026 Submission Manifest
+# Reference: https://agentwarehack.com/brief/
+
+name = "BuildSentry"
+track = "Developer Workflow"
+pitch = "Detect. Diagnose. Repair. Verify. Autonomous AI software engineering agent that detects GitHub pull requests, investigates CI failures in an isolated Docker sandbox, generates verified minimal patches, and posts evidence-backed reports."
+license = "MIT"
+team_size = 1
