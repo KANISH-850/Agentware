@@ -21,3 +21,7 @@
 - Demo Script: `docs/DEMO_SCRIPT.md` (≤ 180s)
 - Authorized Remote Repo: `KANISH-850/buildsentry-test`
 - Protected Main Repo: `KANISH-850/Agentware` (Untouched, local only)
+
+
+<!-- TELEMETRY_SYNC -->
+- Periodic Telemetry Ping: `2026-11-29T08:19:13.900051+00:00`
