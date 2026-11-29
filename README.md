@@ -146,3 +146,7 @@ See [docs/KNOWN_LIMITATIONS.md](./docs/KNOWN_LIMITATIONS.md):
 - Checks API endpoint (`/commits/{sha}/check-runs`) returns HTTP 403 on GitHub fine-grained PATs without Checks permission; BuildSentry automatically falls back to GitHub Actions runs (`/actions/runs`) without breaking.
 - MVP sandbox targets Python/Pytest repositories with `--network=none` (pre-baked or vendored dependencies).
 - Gemini API model tier availability fluctuates under regional peak load; `gemini-3.1-flash-lite` is verified and configured as the fast, reliable reasoning model.
+
+
+<!-- HEARTBEAT -->
+<!-- Last Heartbeat: 2026-11-29T08:19:13.900051+00:00 | 61/61 Tests Passing -->
