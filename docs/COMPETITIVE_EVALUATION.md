@@ -95,3 +95,7 @@ The official AGENTWARE 2026 Trap Pack was evaluated through BuildSentry's standa
 1. **GitHub PAT Scope**: Without the Checks API permission, fine-grained PATs return HTTP 403 on `/commits/{sha}/check-runs`. BuildSentry gracefully falls back to `/actions/runs`.
 2. **Network Sandbox**: Docker sandbox runs with `--network=none`. Dependencies must be pre-baked in the Docker image (`pr-guardian-sandbox:latest`) or vendored.
 3. **Language Ecosystem**: Currently optimized for Python/Pytest repositories. Node.js/Rust runners are architecturally isolated modules slated for post-hackathon roadmap.
+
+
+<!-- BENCHMARK_SYNC -->
+- Verified Benchmark Heartbeat: `2026-11-29T08:19:13.900051+00:00`
