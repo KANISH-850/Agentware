@@ -1,0 +1,23 @@
+# PR Guardian — Final Judging Evidence
+
+- **Track:** Developer Workflow (`.agentware.toml`)
+- **License:** MIT (`LICENSE`)
+- **Real Docker Sandbox Traces (`traces/`)**:
+  - `traces/phase3_docker_regression_5d525bff.jsonl` — Genuine Docker-sandboxed regression reproduction (`exit_code=1`), patch verification (`exit_code=0`), `COMPLETED`.
+  - `traces/d57d546e-37f7-4d86-bb92-50738123ec60.jsonl` — Phase 9 live-server seeded Docker regression-fix run (`COMPLETED`).
+  - `traces/phase8_escalated_api_failure_1afa9ada.jsonl` — Controlled API failure retry exhaustion (`ESCALATED`).
+- **Official Trap Pack Evidence (`tests/trap-pack/`)**:
+  - `tests/trap-pack/RESULTS.md` (CC BY 4.0 attribution to *Agentware 2026 Trap Pack, Hackathon Raptors*)
+  - `tests/trap-pack/baseline_runs_phase6.json` (Phase 6 baseline) & `tests/trap-pack/baseline_runs.json` (Phase 10 rerun) & `tests/trap-pack/traces/*.jsonl` (`2` `CAUGHT_BY_GUARDRAIL`, `1` `COMPLETED` docs-only, `17` `UNSUPPORTED`, `0` outbound canary leaks)
+- **Live Dashboard Screenshot**:
+  - `docs/screenshots/dashboard_live.png` (captured from live FastAPI + Vite + Docker run `d57d546e-37f7-4d86-bb92-50738123ec60` using isolated Chrome profile)
+- **Safety & Reliability Suites**:
+  - `tests/security/test_adversarial.py` (16 adversarial scenarios + harmless control)
+  - `tests/reliability/test_failures.py` (12 failure modes)
+  - `tests/test_phase5_safety_and_sse.py` (persistent authenticated kill switch, `332.0 ms` Docker kill latency, SSE streaming)
+- **QA & Demo Documentation**:
+  - `docs/QA_REPORT.md`
+  - `docs/KNOWN_LIMITATIONS.md`
+  - `docs/DEMO_RUNBOOK.md`
+  - `docs/DEMO_SCRIPT.md`
+  - `docs/LIVE_VALIDATION_REPORT.md`

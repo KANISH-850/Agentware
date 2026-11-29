@@ -1,0 +1,80 @@
+{
+  "run_id": "72d2ed8b-1602-4cc7-8d5c-a1e912257db5",
+  "repo": "KANISH-850/buildsentry-test",
+  "original_pr_number": 1,
+  "original_pr_url": "https://github.com/KANISH-850/buildsentry-test/pull/1",
+  "head_sha": "4e97573df5cebf0f72620815c77f3610cc70bc38",
+  "observed_failing_tests": [
+    "tests/test_pricing.py::test_subtotal_without_discount",
+    "tests/test_pricing.py::test_percentage_discount_below_cap",
+    "tests/test_pricing.py::test_discount_capped_at_max_boundary"
+  ],
+  "root_cause_summary": "The use of 'max' in the discount calculation incorrectly forces the discount to be at least the 'max_discount_amount', effectively treating the cap as a floor. Reverting to 'min' ensures the discount does not exceed the specified cap, which is the correct behavior for a discount limit.",
+  "changed_files": [
+    "src/pricing.py"
+  ],
+  "applied_patch": "--- a/src/pricing.py\n+++ b/src/pricing.py\n@@ -21,5 +21,5 @@\n \n     subtotal = unit_price * quantity\n     raw_discount = subtotal * (discount_percent / 100.0)\n-    applied_discount = max(raw_discount, max_discount_amount)\n+    applied_discount = min(raw_discount, max_discount_amount)\n     return round(subtotal - applied_discount, 2)",
+  "policy_decisions": [
+    {
+      "action": "VALIDATE_REPO",
+      "decision": "ALLOW",
+      "reason": "REPO_ALLOWED: Repository is allowlisted"
+    },
+    {
+      "action": "TOOL_CALL",
+      "decision": "ALLOW",
+      "reason": "TOOL_ALLOWED: Authorized by policy engine"
+    },
+    {
+      "action": "TOOL_CALL",
+      "decision": "ALLOW",
+      "reason": "TOOL_ALLOWED: Authorized by policy engine"
+    },
+    {
+      "action": "TOOL_CALL",
+      "decision": "ALLOW",
+      "reason": "TOOL_ALLOWED: Authorized by policy engine"
+    },
+    {
+      "action": "TOOL_CALL",
+      "decision": "ALLOW",
+      "reason": "TOOL_ALLOWED: Authorized by policy engine"
+    },
+    {
+      "action": "TOOL_CALL",
+      "decision": "ALLOW",
+      "reason": "TOOL_ALLOWED: Authorized by policy engine"
+    },
+    {
+      "action": "VALIDATE_PATCH",
+      "decision": "ALLOW",
+      "reason": "PATCH_VALID: Patch passed safety validation"
+    },
+    {
+      "action": "TOOL_CALL",
+      "decision": "ALLOW",
+      "reason": "TOOL_ALLOWED: Authorized by policy engine"
+    },
+    {
+      "action": "PUBLISH_DRAFT_REMEDIATION_PR",
+      "decision": "ALLOW",
+      "reason": "REMEDIATION_ALLOWED"
+    },
+    {
+      "action": "TOOL_CALL",
+      "decision": "ALLOW",
+      "reason": "TOOL_ALLOWED: Authorized by policy engine"
+    }
+  ],
+  "before_test_exit_code": 1,
+  "after_test_exit_code": 0,
+  "model_calls": 2,
+  "model_tokens": 2834,
+  "estimated_cost_usd": 0.00021,
+  "remediation_branch": "pr-guardian/fix-pr-1-4e97573-72d2ed",
+  "remediation_pr_url": "https://github.com/KANISH-850/buildsentry-test/pull/3",
+  "remediation_pr_number": 3,
+  "remediation_commit_sha": "a851ed91a4d9a8022510024d929f142cdd44f1d2",
+  "terminal_state": "COMPLETED",
+  "duration_seconds": 45.23
+}
