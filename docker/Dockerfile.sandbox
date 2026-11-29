@@ -1,0 +1,14 @@
+FROM python:3.13-slim
+
+# Pinned minimal Python + Pytest sandbox image (non-root, no network required at runtime)
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+RUN pip install --no-cache-dir pytest==9.0.2
+
+RUN useradd --create-home --uid 10001 --shell /bin/sh sandboxuser
+WORKDIR /workspace
+RUN chown sandboxuser:sandboxuser /workspace
+
+USER sandboxuser
