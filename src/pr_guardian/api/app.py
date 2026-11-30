@@ -149,8 +149,13 @@ def create_app(
     enable_worker: bool = True,
 ) -> FastAPI:
     """Create and configure the FastAPI application."""
+    cfg = settings or Settings()
+    config_errors = cfg.validate_startup_configuration()
+    if config_errors:
+        raise ValueError(f"Startup configuration validation failed: {'; '.join(config_errors)}")
+
     container = build_container(
-        settings=settings,
+        settings=cfg,
         tools=tools,
         github_transport=github_transport,
     )
@@ -183,15 +188,40 @@ def create_app(
         allow_headers=["*"],
     )
 
+    import time as _time
+    from collections import defaultdict, deque
+
+    _auth_failures: dict[str, deque[float]] = defaultdict(deque)
+    _AUTH_RATE_WINDOW_SEC = 60.0
+    _AUTH_MAX_FAILURES = 10
+    _active_sse_count = 0
+    _MAX_SSE_SUBSCRIPTIONS = 20
+    _MAX_PENDING_JOBS = 100
+    import threading as _threading
+    _queue_admission_lock = _threading.Lock()
+
     def require_operator_auth(
+        request: Request,
         x_operator_token: str | None = Header(default=None, alias="X-Operator-Token"),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> None:
+        client_ip = request.client.host if request.client else "unknown"
+        now = _time.monotonic()
+        failures = _auth_failures[client_ip]
+        while failures and now - failures[0] > _AUTH_RATE_WINDOW_SEC:
+            failures.popleft()
+        if len(failures) >= _AUTH_MAX_FAILURES:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many invalid authentication attempts; please retry later",
+            )
+
         provided = x_operator_token
         if not provided and authorization and authorization.lower().startswith("bearer "):
             provided = authorization[7:].strip()
         expected = container.settings.operator_api_token
         if not expected or not provided or not hmac.compare_digest(provided, expected):
+            failures.append(now)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Valid operator authentication token required",
@@ -205,7 +235,7 @@ def create_app(
             "registered_tools": container.tools.list_tools(),
         }
 
-    @app.get("/api/overview")
+    @app.get("/api/overview", dependencies=[Depends(require_operator_auth)])
     def get_overview() -> dict[str, Any]:
         counts = container.repo.get_overview_counts()
         return {
@@ -216,7 +246,7 @@ def create_app(
             **counts,
         }
 
-    @app.get("/api/safety")
+    @app.get("/api/safety", dependencies=[Depends(require_operator_auth)])
     def get_safety_status() -> dict[str, Any]:
         return {
             "kill_switch_active": container.cancellation.kill_switch_active,
@@ -238,21 +268,43 @@ def create_app(
             },
         }
 
-    @app.post("/api/runs", response_model=RunResponse, status_code=status.HTTP_201_CREATED)
+    @app.post(
+        "/api/runs",
+        response_model=RunResponse,
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(require_operator_auth)],
+    )
     def create_run(req: CreateRunRequest, background_tasks: BackgroundTasks) -> RunResponse:
         if container.cancellation.kill_switch_active:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Global kill switch is active",
             )
-        run = container.repo.create_run(
-            repo=req.repo,
-            pr_number=req.pr_number,
-            head_sha=req.head_sha,
-            base_branch=req.base_branch,
-            head_branch=req.head_branch,
-            input_ref=req.input_ref,
-        )
+        # SECTION 6: Explicit authorization before scheduling or creating a runnable job
+        repo_dec = container.policy.validate_repo(req.repo)
+        if not repo_dec.allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"{repo_dec.rule_id}: {repo_dec.reason}",
+            )
+        counts = container.repo.get_overview_counts()
+        with _queue_admission_lock:
+            counts = container.repo.get_overview_counts()
+            if counts.get("active_runs", 0) >= _MAX_PENDING_JOBS:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Job queue capacity reached; try again later",
+                )
+            origin = "demo_simulated" if container.settings.is_demo_mode() else "live_manual"
+            run = container.repo.create_run(
+                repo=req.repo,
+                pr_number=req.pr_number,
+                head_sha=req.head_sha,
+                base_branch=req.base_branch,
+                head_branch=req.head_branch,
+                input_ref=req.input_ref,
+                execution_origin=origin,
+            )
         try:
             job = container.queue.enqueue(
                 run_id=run.run_id,
@@ -274,11 +326,12 @@ def create_app(
 
         return _to_run_response(run, job_id=job.job_id)
 
-    @app.get("/api/runs", response_model=list[RunResponse])
+    @app.get("/api/runs", response_model=list[RunResponse], dependencies=[Depends(require_operator_auth)])
     def list_runs(limit: int = 50) -> list[RunResponse]:
-        return [_to_run_response(r) for r in container.repo.list_runs(limit=limit)]
+        bounded_limit = max(1, min(limit, 200))
+        return [_to_run_response(r) for r in container.repo.list_runs(limit=bounded_limit)]
 
-    @app.get("/api/runs/{run_id}", response_model=RunDetailResponse)
+    @app.get("/api/runs/{run_id}", response_model=RunDetailResponse, dependencies=[Depends(require_operator_auth)])
     def get_run(run_id: str) -> RunDetailResponse:
         run = container.repo.get_run(run_id)
         if run is None:
@@ -290,7 +343,7 @@ def create_app(
             audit_events=container.repo.get_audit_events(run_id),
         )
 
-    @app.get("/api/runs/{run_id}/receipt", response_model=ProofOfFixReceipt)
+    @app.get("/api/runs/{run_id}/receipt", response_model=ProofOfFixReceipt, dependencies=[Depends(require_operator_auth)])
     def get_run_receipt(run_id: str) -> ProofOfFixReceipt:
         run = container.repo.get_run(run_id)
         if run is None:
@@ -377,14 +430,14 @@ def create_app(
             duration_seconds=duration,
         )
 
-    @app.get("/api/runs/{run_id}/trace")
+    @app.get("/api/runs/{run_id}/trace", dependencies=[Depends(require_operator_auth)])
     def get_run_trace(run_id: str) -> dict[str, Any]:
         run = container.repo.get_run(run_id)
         if run is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
         return {"run_id": run_id, "events": container.tracer.read_trace(run_id)}
 
-    @app.get("/api/runs/{run_id}/trace/export")
+    @app.get("/api/runs/{run_id}/trace/export", dependencies=[Depends(require_operator_auth)])
     def export_run_trace(run_id: str) -> PlainTextResponse:
         run = container.repo.get_run(run_id)
         if run is None:
@@ -397,29 +450,47 @@ def create_app(
             headers={"Content-Disposition": f'attachment; filename="{run_id}.jsonl"'},
         )
 
-    @app.get("/api/runs/{run_id}/events")
+    @app.get("/api/runs/{run_id}/events", dependencies=[Depends(require_operator_auth)])
     async def stream_run_events(run_id: str) -> EventSourceResponse:
+        nonlocal _active_sse_count
         run = container.repo.get_run(run_id)
         if run is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
 
+        if _active_sse_count >= _MAX_SSE_SUBSCRIPTIONS:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Maximum active SSE subscriptions reached",
+            )
+
+        _active_sse_count += 1
         queue = container.tracer.subscribe(run_id)
 
         async def event_generator() -> AsyncIterator[dict[str, str]]:
+            nonlocal _active_sse_count
             try:
-                for existing in container.tracer.read_trace(run_id):
-                    yield {"event": existing["event_type"], "data": json.dumps(existing)}
+                for idx, existing in enumerate(container.tracer.read_trace(run_id)):
+                    yield {
+                        "id": str(existing.get("event_id") or f"{existing.get('timestamp', '')}-{idx}"),
+                        "event": existing["event_type"],
+                        "data": json.dumps(existing),
+                    }
                 while True:
                     current = container.repo.get_run(run_id)
                     if current and current.state in TERMINAL_STATES and queue.empty():
                         break
                     try:
                         item = await asyncio.wait_for(queue.get(), timeout=1.0)
-                        yield {"event": item["event_type"], "data": json.dumps(item)}
+                        yield {
+                            "id": str(item.get("event_id") or item.get("timestamp", "")),
+                            "event": item["event_type"],
+                            "data": json.dumps(item),
+                        }
                     except asyncio.TimeoutError:
                         continue
             finally:
                 container.tracer.unsubscribe(run_id, queue)
+                _active_sse_count = max(0, _active_sse_count - 1)
 
         return EventSourceResponse(event_generator())
 
@@ -452,7 +523,7 @@ def create_app(
             "state": updated.state.value if updated else run.state.value,
         }
 
-    @app.get("/api/kill-switch", response_model=KillSwitchResponse)
+    @app.get("/api/kill-switch", response_model=KillSwitchResponse, dependencies=[Depends(require_operator_auth)])
     def get_kill_switch() -> KillSwitchResponse:
         return KillSwitchResponse(active=container.cancellation.kill_switch_active)
 
@@ -494,28 +565,38 @@ def create_app(
                 detail="Untrusted fork PRs are disabled by policy (GITHUB_ALLOW_FORK_PRS=false)",
             )
 
-        if not container.queue.record_delivery(delivery_id, event_type, parsed.repo):
-            return JSONResponse(
-                status_code=status.HTTP_200_OK,
-                content={"status": "duplicate_ignored", "delivery_id": delivery_id},
+        with _queue_admission_lock:
+            counts = container.repo.get_overview_counts()
+            if counts.get("active_runs", 0) >= _MAX_PENDING_JOBS:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Job queue capacity reached; try again later",
+                )
+
+            if not container.queue.record_delivery(delivery_id, event_type, parsed.repo):
+                return JSONResponse(
+                    status_code=status.HTTP_200_OK,
+                    content={"status": "duplicate_ignored", "delivery_id": delivery_id},
+                )
+
+            to_cancel = container.queue.supersede_stale_jobs(
+                repo=parsed.repo,
+                pr_number=parsed.pr_number,
+                new_head_sha=parsed.head_sha,
             )
+            for stale_run_id in to_cancel:
+                container.cancellation.cancel_run(stale_run_id, "Superseded by newer PR head SHA")
 
-        to_cancel = container.queue.supersede_stale_jobs(
-            repo=parsed.repo,
-            pr_number=parsed.pr_number,
-            new_head_sha=parsed.head_sha,
-        )
-        for stale_run_id in to_cancel:
-            container.cancellation.cancel_run(stale_run_id, "Superseded by newer PR head SHA")
-
-        run = container.repo.create_run(
-            repo=parsed.repo,
-            pr_number=parsed.pr_number,
-            head_sha=parsed.head_sha,
-            base_branch=parsed.base_branch,
-            head_branch=parsed.head_branch,
-            input_ref=input_ref,
-        )
+            origin = "dev_replay" if simulated else ("demo_simulated" if container.settings.is_demo_mode() else "live_webhook")
+            run = container.repo.create_run(
+                repo=parsed.repo,
+                pr_number=parsed.pr_number,
+                head_sha=parsed.head_sha,
+                base_branch=parsed.base_branch,
+                head_branch=parsed.head_branch,
+                input_ref=input_ref,
+                execution_origin=origin,
+            )
         try:
             job = container.queue.enqueue(
                 run_id=run.run_id,
@@ -524,6 +605,12 @@ def create_app(
                 head_sha=parsed.head_sha,
             )
         except DuplicateJobError as exc:
+            container.repo.transition_state(
+                run.run_id,
+                container.repo.get_run(run.run_id).state.__class__("CANCELLED"),  # type: ignore[union-attr]
+                "Duplicate active job prevented",
+                error_message=str(exc),
+            )
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
         container.tracer.record(
@@ -555,7 +642,29 @@ def create_app(
         x_github_delivery: str = Header(..., alias="X-GitHub-Delivery"),
         x_hub_signature_256: str | None = Header(default=None, alias="X-Hub-Signature-256"),
     ) -> dict[str, Any]:
-        raw_body = await request.body()
+        # SECTION 9: Bounded streaming request body size limit check (max_input_bytes)
+        max_bytes = container.settings.max_input_bytes
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                if int(content_length) > max_bytes:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                        detail=f"Webhook payload exceeds maximum size of {max_bytes} bytes",
+                    )
+            except ValueError:
+                pass
+        chunks: list[bytes] = []
+        total_bytes = 0
+        async for chunk in request.stream():
+            total_bytes += len(chunk)
+            if total_bytes > max_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    detail=f"Webhook payload exceeds maximum size of {max_bytes} bytes",
+                )
+            chunks.append(chunk)
+        raw_body = b"".join(chunks)
         if not verify_webhook_signature(
             raw_body, x_hub_signature_256, container.settings.github_webhook_secret
         ):
@@ -563,7 +672,13 @@ def create_app(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or missing GitHub webhook signature",
             )
-        payload = json.loads(raw_body.decode("utf-8"))
+        try:
+            payload = json.loads(raw_body.decode("utf-8"))
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid JSON payload",
+            )
         return _enqueue_webhook_event(
             event_type=x_github_event,
             delivery_id=x_github_delivery,
@@ -572,13 +687,22 @@ def create_app(
             simulated=False,
         )
 
-    @app.post("/api/dev/replay-webhook", status_code=status.HTTP_202_ACCEPTED)
+    @app.post(
+        "/api/dev/replay-webhook",
+        status_code=status.HTTP_202_ACCEPTED,
+        dependencies=[Depends(require_operator_auth)],
+    )
     async def dev_replay_webhook(
         request: Request,
         x_github_event: str = Header(default="pull_request", alias="X-GitHub-Event"),
         x_github_delivery: str = Header(default="dev-replay-delivery", alias="X-GitHub-Delivery"),
     ) -> dict[str, Any]:
         """Local development test event replay endpoint (explicitly labeled as simulated)."""
+        if container.settings.is_live_mode():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Dev replay is completely disabled in live mode (BUILDSENTRY_MODE=live)",
+            )
         if not container.settings.allow_dev_replay:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Dev replay disabled")
         payload = await request.json()

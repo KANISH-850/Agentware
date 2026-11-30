@@ -17,6 +17,9 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    # --- Application Mode & Identity ---
+    mode: str = Field(default="demo", alias="BUILDSENTRY_MODE")
+
     # --- Gemini API ---
     gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
     gemini_model: str = Field(default="gemini-3.1-flash-lite", alias="GEMINI_MODEL")
@@ -43,7 +46,7 @@ class Settings(BaseSettings):
 
     # --- Safety & Policy Controls ---
     kill_switch: bool = Field(default=False, alias="PR_GUARDIAN_KILL_SWITCH")
-    operator_api_token: str = Field(default="pr-guardian-local-operator", alias="OPERATOR_API_TOKEN")
+    operator_api_token: str = Field(default="", alias="OPERATOR_API_TOKEN")
     allow_github_write_actions: bool = Field(default=False, alias="ALLOW_GITHUB_WRITE_ACTIONS")
     allow_autonomous_remediation: bool = Field(default=False, alias="ALLOW_AUTONOMOUS_REMEDIATION")
     remediation_allowed_repos: Annotated[list[str], NoDecode] = Field(default_factory=list, alias="REMEDIATION_ALLOWED_REPOS")
@@ -96,6 +99,79 @@ class Settings(BaseSettings):
             return [str(item).strip() for item in value if str(item).strip()]
         raise ValueError("Expected comma-separated string or list of strings")
 
+    def is_live_mode(self) -> bool:
+        return self.mode.strip().lower() == "live"
+
+    def is_demo_mode(self) -> bool:
+        return not self.is_live_mode()
+
+    def validate_startup_configuration(self) -> list[str]:
+        """Validate critical configuration constraints based on application mode.
+
+        Returns a list of configuration error messages (empty if valid).
+        """
+        errors: list[str] = []
+        is_live = self.is_live_mode()
+
+        # Weak/default tokens to block in live mode
+        weak_tokens = {
+            "pr-guardian-local-operator",
+            "admin",
+            "operator",
+            "password",
+            "123456",
+            "secret",
+            "default",
+            "test",
+        }
+
+        # 1. Operator API Token Validation
+        token = self.operator_api_token.strip()
+        if is_live:
+            if not token:
+                errors.append("LIVE_MODE_AUTH_ERROR: OPERATOR_API_TOKEN is required in live mode and cannot be empty.")
+            elif token.lower() in weak_tokens or len(token) < 16:
+                errors.append(
+                    "LIVE_MODE_AUTH_ERROR: Predictable or weak OPERATOR_API_TOKEN rejected in live mode (must be >= 16 chars and not default)."
+                )
+            if self.allow_dev_replay:
+                errors.append("LIVE_MODE_CONFIG_ERROR: ALLOW_DEV_REPLAY must be false in live mode.")
+            if not self.github_allowed_repos:
+                errors.append("LIVE_MODE_CONFIG_ERROR: GITHUB_ALLOWED_REPOS cannot be empty in live mode.")
+            if not self.github_webhook_secret.strip():
+                errors.append("LIVE_MODE_CONFIG_ERROR: GITHUB_WEBHOOK_SECRET is required in live mode.")
+            # DEFECT 4 FIX: Reject demo/live storage overlap in live mode
+            db_resolved = self.database_path.resolve()
+            tr_resolved = self.traces_dir.resolve()
+            if db_resolved == Path("data/pr_guardian_demo.db").resolve() or "demo" in db_resolved.name.lower():
+                errors.append("LIVE_MODE_CONFIG_ERROR: Live mode cannot share demo database path.")
+            if tr_resolved == Path("traces_demo").resolve() or "demo" in tr_resolved.name.lower():
+                errors.append("LIVE_MODE_CONFIG_ERROR: Live mode cannot share demo traces directory.")
+        else:
+            # DEFECT 2 FIX: Demo mode must not retain or inherit real live credentials
+            object.__setattr__(self, "github_token", "")
+            object.__setattr__(self, "gemini_api_key", "")
+            # In demo mode, if operator token is completely unset, assign a safe fallback
+            if not token:
+                object.__setattr__(self, "operator_api_token", "pr-guardian-local-operator")
+            # DEFECT 4 FIX: Enforce mode-specific storage isolation for all demo paths
+            if "demo" not in self.database_path.name.lower():
+                db_name = f"{self.database_path.stem}_demo{self.database_path.suffix}"
+                object.__setattr__(self, "database_path", self.database_path.with_name(db_name))
+            if "demo" not in self.traces_dir.name.lower():
+                object.__setattr__(self, "traces_dir", self.traces_dir.with_name(f"{self.traces_dir.name}_demo"))
+
+        return errors
+
     def configured_secrets(self) -> list[str]:
         """Return non-empty secret values for redaction (never log this list)."""
-        return [s for s in (self.gemini_api_key, self.github_token, self.github_webhook_secret) if s]
+        return [
+            s
+            for s in (
+                self.gemini_api_key,
+                self.github_token,
+                self.github_webhook_secret,
+                self.operator_api_token,
+            )
+            if s and s != "pr-guardian-local-operator"
+        ]

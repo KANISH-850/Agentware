@@ -31,6 +31,12 @@ def create_restricted_handler(upstream_base: str = "http://127.0.0.1:8000") -> t
                 self._deny()
                 return
             length = int(self.headers.get("Content-Length", "0"))
+            if length > 512_000:
+                self.send_response(413)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"detail":"Payload exceeds 512KB limit"}')
+                return
             raw_body = self.rfile.read(length) if length > 0 else b""
             fwd_headers = {
                 k: v

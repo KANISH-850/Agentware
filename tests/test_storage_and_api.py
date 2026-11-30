@@ -49,7 +49,7 @@ def test_duplicate_job_prevention(tmp_path: Path) -> None:
 
 
 def test_startup_recovery_and_fastapi_endpoints(tmp_path: Path) -> None:
-    db_path = tmp_path / "api.db"
+    db_path = tmp_path / "api_demo.db"
     settings = Settings(
         GITHUB_ALLOWED_REPOS="owner/repo",
         DATABASE_PATH=db_path,
@@ -86,6 +86,7 @@ def test_startup_recovery_and_fastapi_endpoints(tmp_path: Path) -> None:
         assert health.json()["status"] == "ok"
 
         # Create run via API
+        op_hdr = {"X-Operator-Token": settings.operator_api_token}
         resp = client.post(
             "/api/runs",
             json={
@@ -96,6 +97,7 @@ def test_startup_recovery_and_fastapi_endpoints(tmp_path: Path) -> None:
                 "head_branch": "fix/42",
                 "execute_async": False,
             },
+            headers=op_hdr,
         )
         assert resp.status_code == 201
         created = resp.json()
@@ -109,11 +111,12 @@ def test_startup_recovery_and_fastapi_endpoints(tmp_path: Path) -> None:
                 "head_sha": "1234567",
                 "execute_async": False,
             },
+            headers=op_hdr,
         )
         assert dup.status_code == 409
 
         # Get run detail
-        detail = client.get(f"/api/runs/{created['run_id']}")
+        detail = client.get(f"/api/runs/{created['run_id']}", headers=op_hdr)
         assert detail.status_code == 200
         assert detail.json()["repo"] == "owner/repo"
 

@@ -38,6 +38,7 @@ class RunRecord:
     created_at: str
     updated_at: str
     completed_at: str | None
+    execution_origin: str = "legacy_unknown"
 
 
 class Database:
@@ -86,7 +87,8 @@ class Database:
                     final_summary TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
-                    completed_at TEXT
+                    completed_at TEXT,
+                    execution_origin TEXT NOT NULL DEFAULT 'legacy_unknown'
                 );
 
                 CREATE TABLE IF NOT EXISTS state_transitions (
@@ -145,6 +147,11 @@ class Database:
                 );
                 """
             )
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(runs)").fetchall()}
+            if "execution_origin" not in cols:
+                conn.execute(
+                    "ALTER TABLE runs ADD COLUMN execution_origin TEXT NOT NULL DEFAULT 'legacy_unknown'"
+                )
 
 
 class RunRepository:
@@ -163,6 +170,7 @@ class RunRepository:
         head_branch: str,
         input_ref: str,
         run_id: str | None = None,
+        execution_origin: str = "live",
     ) -> RunRecord:
         rid = run_id or str(uuid.uuid4())
         now = utc_now_iso()
@@ -171,8 +179,8 @@ class RunRepository:
                 """
                 INSERT INTO runs (
                     run_id, repo, pr_number, head_sha, base_branch, head_branch,
-                    state, input_ref, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    state, input_ref, created_at, updated_at, execution_origin
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     rid,
@@ -185,6 +193,7 @@ class RunRepository:
                     input_ref,
                     now,
                     now,
+                    execution_origin,
                 ),
             )
         return self.get_run(rid)  # type: ignore[return-value]
@@ -441,4 +450,5 @@ class RunRepository:
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             completed_at=row["completed_at"],
+            execution_origin=row["execution_origin"] if "execution_origin" in row.keys() else "live",
         )

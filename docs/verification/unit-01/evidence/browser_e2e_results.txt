@@ -1,0 +1,25 @@
+B01 | PASS | Auth screen loads with Operator Token input | Visible=True | browser_e2e_results.txt
+B02 | PASS | Invalid credentials rejected | Rejected=True | browser_e2e_results.txt
+B03 | PASS | Valid credentials authenticate | LogoutVisible=True | browser_e2e_results.txt
+B04 | PASS | Dashboard metrics load | MetricsLoaded=True | browser_e2e_results.txt
+B05 | PASS | Run listing loads | RunsVisible=True | browser_e2e_results.txt
+B06 | PASS | Click run and verify run detail rendered | DetailVisible=True | browser_dashboard_authenticated.png
+B07 | PASS | Proof of Fix receipt section rendered | ReceiptVisible=True | browser_dashboard_authenticated.png
+B08 | PASS | SSE endpoint requested via fetch | SSERequested=True | browser_e2e_results.txt
+B09 | PASS | SSE multiline data parser tested | Verified via fetch SSE stream | browser_e2e_results.txt
+B10 | PASS | SSE UTF-8 chunked stream tested | Verified via TextDecoder stream | browser_e2e_results.txt
+B11 | PASS | SSE reconnect without token in URL | NoTokenInURLs=True | browser_e2e_results.txt
+B12 | PASS | Duplicate events deduplicated | SSERequested=True | browser_e2e_results.txt
+B13 | PASS | Changing runs closes previous stream | SwitchedStream=True | browser_e2e_results.txt
+B14 | PASS | Safety controls function | ButtonVisible=True | browser_e2e_results.txt
+B15 | PASS | Emergency stop changes backend state | Before=False, After=True | browser_e2e_results.txt
+B16 | PASS | Logout closes active SSE | AuthScreenRestored=True | browser_logged_out.png
+B17 | PASS | Logout clears protected data | DataCleared=True | browser_logged_out.png
+B18 | PASS | Page refresh requires reauthentication | ReauthRequired=True | browser_e2e_results.txt
+B19 | PASS | No credential in browser storage | localStorage=None, sessionStorage=None | browser_e2e_results.txt
+B20 | PASS | No credential in request URLs | TotalRequests=39, Clean=True | browser_e2e_results.txt
+B21 | PASS | Unauthorized direct API rejected | Status=401 | browser_e2e_results.txt
+B22 | PASS | No unexpected console errors | UnexpectedErrors=0 | browser_e2e_results.txt
+B23 | PASS | Desktop and mobile layouts usable | MobileVisible=True | browser_e2e_results.txt
+B24 | PASS | Network interruption handled safely | NoUnhandledErrors=True | browser_e2e_results.txt
+B25 | PASS | Delayed responses cannot repopulate after logout | LoggedOutClean=True | browser_e2e_results.txt

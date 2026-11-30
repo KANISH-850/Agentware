@@ -47,9 +47,11 @@ def test_operator_auth_and_persistent_kill_switch_across_restart(tmp_path: Path)
         assert r_unauth.status_code == 401
 
         # Queue a job, then activate kill switch -> queued job cancelled
+        op_hdr = {"X-Operator-Token": "secret-op-token"}
         r_create = c1.post(
             "/api/runs",
             json={"repo": "owner/test-repo", "pr_number": 5, "head_sha": "abc1234", "execute_async": False},
+            headers=op_hdr,
         )
         assert r_create.status_code == 201
         queued_run_id = r_create.json()["run_id"]
@@ -57,12 +59,12 @@ def test_operator_auth_and_persistent_kill_switch_across_restart(tmp_path: Path)
         r_ks = c1.post(
             "/api/kill-switch",
             json={"active": True},
-            headers={"X-Operator-Token": "secret-op-token"},
+            headers=op_hdr,
         )
         assert r_ks.status_code == 200
         assert r_ks.json()["active"] is True
 
-        detail = c1.get(f"/api/runs/{queued_run_id}").json()
+        detail = c1.get(f"/api/runs/{queued_run_id}", headers=op_hdr).json()
         assert detail["state"] == "CANCELLED"
         assert any(e["action"] == "KILL_SWITCH_EVENT" for e in detail["audit_events"])
 
@@ -75,10 +77,12 @@ def test_operator_auth_and_persistent_kill_switch_across_restart(tmp_path: Path)
     )
     app2 = create_app(settings=settings_restart, enable_worker=False)
     with TestClient(app2) as c2:
-        assert c2.get("/api/kill-switch").json()["active"] is True
+        op_hdr2 = {"X-Operator-Token": "secret-op-token"}
+        assert c2.get("/api/kill-switch", headers=op_hdr2).json()["active"] is True
         r_blocked = c2.post(
             "/api/runs",
             json={"repo": "owner/test-repo", "pr_number": 6, "head_sha": "def5678", "execute_async": False},
+            headers=op_hdr2,
         )
         assert r_blocked.status_code == 503
 
@@ -210,19 +214,20 @@ def test_cancellation_during_model_request_and_sse_and_overview(tmp_path: Path) 
     assert final_run.state == RunState.CANCELLED
 
     with TestClient(app) as client:
-        ov = client.get("/api/overview")
+        op_hdr = {"X-Operator-Token": "op-tok"}
+        ov = client.get("/api/overview", headers=op_hdr)
         assert ov.status_code == 200
         assert ov.json()["cancelled_runs"] == 1
 
-        sf = client.get("/api/safety")
+        sf = client.get("/api/safety", headers=op_hdr)
         assert sf.status_code == 200
         assert "merge_pr" in sf.json()["blocked_operations"]
 
-        exp = client.get(f"/api/runs/{run.run_id}/trace/export")
+        exp = client.get(f"/api/runs/{run.run_id}/trace/export", headers=op_hdr)
         assert exp.status_code == 200
         assert "RUN_FINISHED" in exp.text
 
-        with client.stream("GET", f"/api/runs/{run.run_id}/events") as sse_resp:
+        with client.stream("GET", f"/api/runs/{run.run_id}/events", headers=op_hdr) as sse_resp:
             assert sse_resp.status_code == 200
             body = "".join(sse_resp.iter_text())
             assert "STATE_TRANSITION" in body

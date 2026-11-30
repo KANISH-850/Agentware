@@ -87,7 +87,7 @@ def test_failure_docker_unavailable_and_timeout(tmp_path: Path, monkeypatch: pyt
 
 
 def test_failure_invalid_webhook_duplicate_and_worker_restart_recovery(tmp_path: Path) -> None:
-    db_path = tmp_path / "f4.db"
+    db_path = tmp_path / "f4_demo.db"
     settings = Settings(
         GITHUB_ALLOWED_REPOS="owner/repo",
         GITHUB_WEBHOOK_SECRET="sec",

@@ -8,7 +8,7 @@ from typing import Any
 from pr_guardian.agent.cancellation import CancellationToken
 from pr_guardian.agent.errors import PolicyViolationError, RunCancelledError, TransientToolError
 from pr_guardian.config import Settings
-from pr_guardian.github.client import GitHubClient
+from pr_guardian.github.client import GitHubClient, reset_execution_origin, set_execution_origin
 from pr_guardian.safety.policy import PolicyEngine
 from pr_guardian.sandbox.runner import SandboxResult
 
@@ -72,13 +72,60 @@ class EvidenceGatedRemediationEngine:
         patch_diff: str,
         updated_files: dict[str, str],
         cancellation_token: CancellationToken | None = None,
+        execution_origin: str | None = None,
     ) -> RemediationOutcome:
         """Confirm SHA currency, create agent branch, commit validated files, and open draft PR."""
         self._check_not_cancelled(cancellation_token)
 
+        # DEFECT 1 FIX: Demo mode unconditionally prohibits all real remote mutations
+        if self._settings.is_demo_mode():
+            raise PolicyViolationError(
+                "DEMO_MODE_MUTATION_BLOCKED: Real GitHub mutations (branches, commits, PRs) are strictly blocked in demo mode"
+            )
+
+        # DEFECT 7 FIX: Explicit allowlist for trusted live execution provenance
+        if execution_origin not in {"live_manual", "live_webhook"}:
+            raise PolicyViolationError(
+                f"UNTRUSTED_EXECUTION_ORIGIN: Remote mutations require trusted live origin, got '{execution_origin}'"
+            )
+
         rem_dec = self._policy.validate_remediation_allowed(repo)
         if not rem_dec.allowed:
             raise PolicyViolationError(f"{rem_dec.rule_id}: {rem_dec.reason}")
+
+        origin_token = set_execution_origin(execution_origin)
+        try:
+            return self._publish_remediation_inner(
+                run_id=run_id,
+                repo=repo,
+                pr_number=pr_number,
+                expected_head_sha=expected_head_sha,
+                base_branch=base_branch,
+                baseline=baseline,
+                verification=verification,
+                regression=regression,
+                patch_diff=patch_diff,
+                updated_files=updated_files,
+                cancellation_token=cancellation_token,
+            )
+        finally:
+            reset_execution_origin(origin_token)
+
+    def _publish_remediation_inner(
+        self,
+        *,
+        run_id: str,
+        repo: str,
+        pr_number: int,
+        expected_head_sha: str,
+        base_branch: str,
+        baseline: SandboxResult,
+        verification: SandboxResult,
+        regression: SandboxResult,
+        patch_diff: str,
+        updated_files: dict[str, str],
+        cancellation_token: CancellationToken | None = None,
+    ) -> RemediationOutcome:
 
         self.verify_evidence_gate(
             baseline=baseline,

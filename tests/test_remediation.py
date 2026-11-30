@@ -36,6 +36,9 @@ from pr_guardian.storage.queue import JobQueue
 
 def _make_settings(tmp_path: Path, **overrides: Any) -> Settings:
     defaults: dict[str, Any] = {
+        "BUILDSENTRY_MODE": "live",
+        "OPERATOR_API_TOKEN": "test-live-operator-token-32bytes",
+        "ALLOW_DEV_REPLAY": False,
         "GITHUB_ALLOWED_REPOS": "owner/test-repo",
         "REMEDIATION_ALLOWED_REPOS": "owner/test-repo",
         "ALLOW_GITHUB_WRITE_ACTIONS": True,
@@ -155,6 +158,7 @@ def test_remediation_verified_bugs_in_docker(
         regression=verification,
         patch_diff=patch_diff,
         updated_files={"mod.py": fixed_code},
+        execution_origin="live_manual",
     )
     gh.close()
     assert outcome.published is True
@@ -263,6 +267,7 @@ def test_remediation_sha_change_reconciliation_and_cancellation(tmp_path: Path) 
             regression=passed,
             patch_diff=patch_diff,
             updated_files={"mod.py": "b\n"},
+            execution_origin="live_manual",
         )
     assert not any(m in {"POST", "PUT"} for m, _ in calls_sha)
     gh_sha.close()
@@ -283,6 +288,7 @@ def test_remediation_sha_change_reconciliation_and_cancellation(tmp_path: Path) 
             regression=passed,
             patch_diff=patch_diff,
             updated_files={"mod.py": "b\n"},
+            execution_origin="live_manual",
         )
     gh_fail.close()
 
@@ -301,6 +307,7 @@ def test_remediation_sha_change_reconciliation_and_cancellation(tmp_path: Path) 
         regression=passed,
         patch_diff=patch_diff,
         updated_files={"mod.py": "b\n"},
+        execution_origin="live_manual",
     )
     assert outcome.published is True
     assert outcome.reconciled_existing is True

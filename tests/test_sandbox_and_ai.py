@@ -161,6 +161,7 @@ def _run_scenario(
     allow_writes: bool = False,
 ) -> tuple[Any, list[dict[str, Any]], list[str]]:
     settings = Settings(
+        BUILDSENTRY_MODE="live" if allow_writes else "demo",
         GITHUB_ALLOWED_REPOS="owner/test-repo",
         DATABASE_PATH=tmp_path / "e2e.db",
         TRACES_DIR=tmp_path / "traces",
@@ -227,6 +228,7 @@ def _run_scenario(
         base_branch="main",
         head_branch="pr-guardian/fix-1",
         input_ref="phase3_test",
+        execution_origin="live_manual" if allow_writes else "demo_simulated",
     )
     job = queue.enqueue(run_id=run.run_id, repo=run.repo, pr_number=1, head_sha="abc1234567")
     final_run = orch.execute_run(run.run_id, job_id=job.job_id)

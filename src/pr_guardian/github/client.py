@@ -4,14 +4,33 @@ from __future__ import annotations
 
 import base64
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+import contextvars
 import time
 from typing import Any
 
 import httpx
 
 from pr_guardian.agent.cancellation import get_current_cancellation_token
-from pr_guardian.agent.errors import PRGuardianError, RunCancelledError, TransientToolError
+from pr_guardian.agent.errors import (
+    PolicyViolationError,
+    PRGuardianError,
+    RunCancelledError,
+    TransientToolError,
+)
 from pr_guardian.config import Settings
+
+_TRUSTED_LIVE_ORIGINS = frozenset({"live_manual", "live_webhook"})
+_execution_origin_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "pr_guardian_execution_origin", default=None
+)
+
+
+def set_execution_origin(origin: str | None) -> contextvars.Token[str | None]:
+    return _execution_origin_var.set(origin)
+
+
+def reset_execution_origin(token: contextvars.Token[str | None]) -> None:
+    _execution_origin_var.reset(token)
 
 
 class GitHubNotFoundError(PRGuardianError):
@@ -56,6 +75,49 @@ class GitHubClient:
         accept: str | None = None,
     ) -> httpx.Response:
         req_headers = {"Accept": accept} if accept else None
+        if method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
+            if self._settings.is_demo_mode():
+                raise PolicyViolationError(
+                    "DEMO_MODE_MUTATION_BLOCKED: Remote GitHub mutations are strictly prohibited in demo mode"
+                )
+            if self._settings.kill_switch:
+                raise PolicyViolationError(
+                    "KILL_SWITCH_ACTIVE: Remote GitHub mutations are blocked while kill_switch is enabled"
+                )
+            if not self._settings.allow_github_write_actions:
+                raise PolicyViolationError(
+                    "GITHUB_WRITE_DISABLED: Remote GitHub mutations require ALLOW_GITHUB_WRITE_ACTIONS=true"
+                )
+            origin = _execution_origin_var.get()
+            if origin not in _TRUSTED_LIVE_ORIGINS:
+                raise PolicyViolationError(
+                    f"UNTRUSTED_EXECUTION_ORIGIN: Remote GitHub mutation requires trusted live provenance, got '{origin}'"
+                )
+            is_remediation_op = (
+                "/git/refs" in path
+                or "/contents/" in path
+                or path.rstrip("/").endswith("/pulls")
+            )
+            if is_remediation_op and not self._settings.allow_autonomous_remediation:
+                raise PolicyViolationError(
+                    "AUTONOMOUS_REMEDIATION_DISABLED: Remediation mutations require ALLOW_AUTONOMOUS_REMEDIATION=true"
+                )
+            parts = [p for p in path.split("/") if p]
+            if len(parts) >= 3 and parts[0] == "repos":
+                target_repo = f"{parts[1]}/{parts[2]}"
+                allowed = {r.strip().lower() for r in self._settings.github_allowed_repos if r.strip()}
+                if target_repo.lower() not in allowed:
+                    raise PolicyViolationError(
+                        f"UNAUTHORIZED_REPO_MUTATION: Repository '{target_repo}' is not in GITHUB_ALLOWED_REPOS"
+                    )
+                if is_remediation_op:
+                    rem_allowed = {
+                        r.strip().lower() for r in self._settings.remediation_allowed_repos if r.strip()
+                    }
+                    if target_repo.lower() not in rem_allowed:
+                        raise PolicyViolationError(
+                            f"UNAUTHORIZED_REMEDIATION_REPO: Repository '{target_repo}' is not in REMEDIATION_ALLOWED_REPOS"
+                        )
         token = get_current_cancellation_token()
         if token is not None and token.is_cancelled:
             raise RunCancelledError(token.reason or "GitHub HTTP request cancelled")

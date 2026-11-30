@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -20,6 +20,7 @@ import {
   getRunDetail,
   getSafetyStatus,
   listRuns,
+  setApiOperatorToken,
   setKillSwitch,
   subscribeRunEvents,
 } from "./api";
@@ -52,16 +53,55 @@ export default function App() {
   const [selectedRun, setSelectedRun] = useState<RunDetail | null>(null);
   const [liveEvents, setLiveEvents] = useState<TraceEvent[]>([]);
   const [sseStatus, setSseStatus] = useState<"connected" | "reconnecting" | "closed">("closed");
-  const [operatorToken, setOperatorToken] = useState<string>(
-    () => localStorage.getItem("prg_operator_token") || "pr-guardian-local-operator"
-  );
+  const [tokenInput, setTokenInput] = useState<string>("");
+  const [operatorToken, setOperatorToken] = useState<string>("");
   const [auditSearch, setAuditSearch] = useState("");
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const sessionGenRef = useRef<number>(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const handleLogout = useCallback(() => {
+    sessionGenRef.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setOperatorToken("");
+    setTokenInput("");
+    setApiOperatorToken("");
+    setOverview(null);
+    setSafety(null);
+    setRuns([]);
+    setSelectedRun(null);
+    setLiveEvents([]);
+    setSseStatus("closed");
+    setErrorBanner(null);
+  }, []);
+
+  const handleLogin = useCallback(() => {
+    const trimmed = tokenInput.trim();
+    if (!trimmed) return;
+    sessionGenRef.current += 1;
+    setApiOperatorToken(trimmed);
+    setOperatorToken(trimmed);
+    setErrorBanner(null);
+  }, [tokenInput]);
+
+  useEffect(() => {
+    // Clear any legacy persisted operator token from localStorage/sessionStorage
+    try {
+      localStorage.removeItem("prg_operator_token");
+      sessionStorage.removeItem("prg_operator_token");
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
 
   const refreshAll = useCallback(async () => {
+    if (!operatorToken) return;
+    const gen = sessionGenRef.current;
     try {
       const [ov, sf, rn] = await Promise.all([getOverview(), getSafetyStatus(), listRuns(50)]);
+      if (gen !== sessionGenRef.current) return;
       setOverview(ov);
       setSafety(sf);
       setRuns(rn);
@@ -70,17 +110,25 @@ export default function App() {
       }
       setErrorBanner(null);
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : "Failed to reach backend API");
+      if (gen !== sessionGenRef.current) return;
+      const msg = err instanceof Error ? err.message : "Failed to reach backend API";
+      if (msg.startsWith("401 ") || msg.startsWith("403 ")) {
+        handleLogout();
+        setErrorBanner("Authentication failed or expired. Please sign in with a valid operator token.");
+      } else {
+        setErrorBanner(msg);
+      }
     }
-  }, [selectedRunId]);
+  }, [operatorToken, selectedRunId, handleLogout]);
 
   useEffect(() => {
+    if (!operatorToken) return;
     void refreshAll();
     const poll = window.setInterval(() => {
       void refreshAll();
     }, 5000);
     return () => window.clearInterval(poll);
-  }, [refreshAll]);
+  }, [operatorToken, refreshAll]);
 
   useEffect(() => {
     const tick = window.setInterval(() => setNowMs(Date.now()), 500);
@@ -88,11 +136,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem("prg_operator_token", operatorToken);
-  }, [operatorToken]);
-
-  useEffect(() => {
-    if (!selectedRunId) {
+    if (!operatorToken || !selectedRunId) {
       setSelectedRun(null);
       setLiveEvents([]);
       return;
@@ -102,25 +146,43 @@ export default function App() {
     url.searchParams.set("run", selectedRunId);
     window.history.replaceState({}, "", url.toString());
 
+    const gen = sessionGenRef.current;
     void getRunDetail(selectedRunId)
-      .then((detail) => setSelectedRun(detail))
-      .catch((err) => setErrorBanner(err instanceof Error ? err.message : "Failed to load run"));
+      .then((detail) => {
+        if (gen !== sessionGenRef.current) return;
+        setSelectedRun(detail);
+      })
+      .catch((err) => {
+        if (gen !== sessionGenRef.current) return;
+        const msg = err instanceof Error ? err.message : "Failed to load run";
+        if (msg.startsWith("401 ") || msg.startsWith("403 ")) {
+          handleLogout();
+        }
+        setErrorBanner(msg);
+      });
 
     setLiveEvents([]);
     const unsub = subscribeRunEvents(
       selectedRunId,
       (ev) => {
+        if (gen !== sessionGenRef.current) return;
         setLiveEvents((prev) => {
           const exists = prev.some((p) => p.timestamp === ev.timestamp && p.event_type === ev.event_type);
           return exists ? prev : [...prev, ev];
         });
-        void getRunDetail(selectedRunId).then(setSelectedRun).catch(() => {});
-        void getOverview().then(setOverview).catch(() => {});
+        void getRunDetail(selectedRunId).then((d) => {
+          if (gen === sessionGenRef.current) setSelectedRun(d);
+        }).catch(() => {});
+        void getOverview().then((o) => {
+          if (gen === sessionGenRef.current) setOverview(o);
+        }).catch(() => {});
       },
-      setSseStatus
+      setSseStatus,
+      operatorToken,
+      handleLogout
     );
     return unsub;
-  }, [selectedRunId]);
+  }, [operatorToken, selectedRunId, handleLogout]);
 
   const handleToggleKillSwitch = async () => {
     if (!overview) return;
@@ -137,12 +199,18 @@ export default function App() {
   };
 
   const handleCancelRun = async (runId: string) => {
+    const gen = sessionGenRef.current;
     try {
       await cancelRun(runId, operatorToken);
+      if (sessionGenRef.current !== gen) return;
       await refreshAll();
-      setSelectedRun(await getRunDetail(runId));
+      if (sessionGenRef.current !== gen) return;
+      const detail = await getRunDetail(runId);
+      if (sessionGenRef.current !== gen) return;
+      setSelectedRun(detail);
       setErrorBanner(null);
     } catch (err) {
+      if (sessionGenRef.current !== gen) return;
       setErrorBanner(err instanceof Error ? err.message : "Cancel run failed");
     }
   };
@@ -233,17 +301,36 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2 rounded-md border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs">
-              <Lock className="h-3.5 w-3.5 text-cyan-400" />
-              <input
-                type="password"
-                value={operatorToken}
-                onChange={(e) => setOperatorToken(e.target.value)}
-                placeholder="Operator Token"
-                aria-label="Operator Token"
-                className="w-44 bg-transparent text-slate-200 placeholder-slate-500 focus:outline-none"
-              />
-            </div>
+            {!operatorToken ? (
+              <div className="flex items-center gap-2 rounded-md border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs">
+                <Lock className="h-3.5 w-3.5 text-cyan-400" />
+                <input
+                  type="password"
+                  value={tokenInput}
+                  onChange={(e) => setTokenInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleLogin();
+                  }}
+                  placeholder="Operator Token"
+                  aria-label="Operator Token"
+                  className="w-44 bg-transparent text-slate-200 placeholder-slate-500 focus:outline-none"
+                />
+                <button
+                  onClick={handleLogin}
+                  className="rounded bg-cyan-600/80 px-2 py-0.5 text-xs font-medium text-white hover:bg-cyan-500"
+                >
+                  Sign In
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={handleLogout}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-amber-500/50 hover:text-amber-300"
+              >
+                <Lock className="h-3.5 w-3.5 text-emerald-400" />
+                Logout
+              </button>
+            )}
 
             <button
               onClick={() => void refreshAll()}

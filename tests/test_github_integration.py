@@ -171,7 +171,8 @@ def test_webhook_security_dedupe_forks_and_supersede(tmp_path: Path) -> None:
         assert r_bot.json()["status"] == "ignored"
 
         # 8. Trace persisted for webhook-created run
-        trace_resp = client.get(f"/api/runs/{run_id_1}/trace")
+        op_hdr = {"X-Operator-Token": app.state.container.settings.operator_api_token}
+        trace_resp = client.get(f"/api/runs/{run_id_1}/trace", headers=op_hdr)
         assert trace_resp.status_code == 200
         assert trace_resp.json()["events"][0]["event_type"] == "WEBHOOK_RECEIVED"
 
@@ -296,10 +297,11 @@ def test_dev_replay_and_background_worker(tmp_path: Path) -> None:
     payload = _pr_payload(pr_number=12, head_sha="feedface12")
 
     with TestClient(app) as client:
+        op_hdr = {"X-Operator-Token": app.state.container.settings.operator_api_token}
         resp = client.post(
             "/api/dev/replay-webhook",
             json=payload,
-            headers={"X-GitHub-Event": "pull_request", "X-GitHub-Delivery": "replay-12"},
+            headers={"X-GitHub-Event": "pull_request", "X-GitHub-Delivery": "replay-12", **op_hdr},
         )
         assert resp.status_code == 202
         data = resp.json()
@@ -310,7 +312,7 @@ def test_dev_replay_and_background_worker(tmp_path: Path) -> None:
         deadline = time.monotonic() + 3.0
         state = "RECEIVED"
         while time.monotonic() < deadline:
-            detail = client.get(f"/api/runs/{run_id}").json()
+            detail = client.get(f"/api/runs/{run_id}", headers=op_hdr).json()
             state = detail["state"]
             if state in {"COMPLETED", "FAILED", "ESCALATED", "CANCELLED"}:
                 break

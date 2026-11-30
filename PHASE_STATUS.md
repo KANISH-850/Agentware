@@ -1,11 +1,14 @@
 # PHASE STATUS — BuildSentry
 
-## Current Phase: Winning Optimization & Final Submission Lock
+## Current Phase: Unit 01 — Security Boundary Hardening (VERIFIED & ACCEPTED)
 
-- **Status**: ALL 12 TASKS VERIFIED & COMPLETED
-- **Backend Test Suite**: 61/61 PASSED (0 failures, 0 regressions)
+- **Status**: ALL 32 MANDATORY CRITERIA VERIFIED & COMPLETED
+- **Backend Test Suite**: 96/96 PASSED (0 failures, 0 regressions across unit, security matrix, Docker sandboxes, and APIs)
 - **Frontend Build**: `tsc --noEmit` and `vite build` PASS (0 errors, 1578 modules)
-- **Git Checkpoint**: Recoverable local commit `4901b70` preserved
+- **Git Checkpoint Baseline**: `checkpoint-unit01-baseline` (`fdc9910`)
+- **Application Modes**: `BUILDSENTRY_MODE=demo` (default) and `live` strictly separated and enforced at the tool boundary
+- **Operator Authentication**: All sensitive routes require `X-Operator-Token` / Bearer token / `?token=` (SSE)
+- **Review Package**: `unit-01-review.zip` (sanitized independent review archive)
 - **Multi-File Investigation Fixture**: `demo/multi-file-regression` active on `KANISH-850/buildsentry-test`
 - **Proof of Fix Receipt**: Implemented, verified live via `/api/runs/{run_id}/receipt`, exported to `docs/evidence/proof_of_fix_receipt_72d2ed8b.json`
 - **Competitive Evaluation**: 8 scenarios evaluated in `docs/COMPETITIVE_EVALUATION.md` (0 leaks, 100% defense)

@@ -437,6 +437,9 @@ class Orchestrator:
                 and ctx.verification_tests is not None
                 and ctx.verification_tests.exit_code == 0
                 and ctx.proposed_patch is not None
+                and self._settings.is_live_mode()
+                and getattr(ctx.run, "execution_origin", "") in {"live_manual", "live_webhook"}
+                and not str(ctx.run.input_ref or "").startswith("dev_replay_simulated:")
                 and self._policy.validate_remediation_allowed(ctx.run.repo).allowed
             ):
                 updated_files = self._compute_updated_files(
@@ -471,6 +474,7 @@ class Orchestrator:
                     patch_diff=ctx.proposed_patch.patch_diff,
                     updated_files=updated_files,
                     cancellation_token=token,
+                    execution_origin=ctx.run.execution_origin,
                 )
                 self._repo.append_audit_event(
                     run_id=ctx.run.run_id,
@@ -499,7 +503,12 @@ class Orchestrator:
                 )
 
             summary = self._build_report_summary(ctx)
-            if self._settings.allow_github_write_actions:
+            if (
+                self._settings.allow_github_write_actions
+                and self._settings.is_live_mode()
+                and getattr(ctx.run, "execution_origin", "") in {"live_manual", "live_webhook"}
+                and not str(ctx.run.input_ref or "").startswith("dev_replay_simulated:")
+            ):
                 already_commented = self._has_existing_comment_for_sha(ctx)
                 if already_commented:
                     self._repo.append_audit_event(
@@ -512,18 +521,24 @@ class Orchestrator:
                         policy_reason="DUPLICATE_COMMENT_PREVENTED",
                     )
                 else:
-                    ctx.report_result = self._invoke_with_retry(
-                        ctx,
-                        token,
-                        tool_name="post_pr_comment",
-                        params={
-                            "repo": ctx.run.repo,
-                            "pr_number": ctx.run.pr_number,
-                            "target_branch": ctx.run.head_branch,
-                            "body": summary,
-                        },
-                        rationale="Post evidence-backed report to allowlisted PR",
-                    )
+                    from pr_guardian.github.client import reset_execution_origin, set_execution_origin
+
+                    origin_token = set_execution_origin(ctx.run.execution_origin)
+                    try:
+                        ctx.report_result = self._invoke_with_retry(
+                            ctx,
+                            token,
+                            tool_name="post_pr_comment",
+                            params={
+                                "repo": ctx.run.repo,
+                                "pr_number": ctx.run.pr_number,
+                                "target_branch": ctx.run.head_branch,
+                                "body": summary,
+                            },
+                            rationale="Post evidence-backed report to allowlisted PR",
+                        )
+                    finally:
+                        reset_execution_origin(origin_token)
             else:
                 self._repo.append_audit_event(
                     run_id=ctx.run.run_id,
